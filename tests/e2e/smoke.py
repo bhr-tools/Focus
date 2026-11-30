@@ -47,6 +47,7 @@ def desktop(browser):
     # The project, then Space starts, pauses; x asks before cancelling.
     page.locator("#project-input").fill("Maths")
     expect(page.locator(".project-menu .pm-item", has_text="Create")).to_be_visible()
+    expect(page.locator(".project-menu")).not_to_contain_text("null")
     page.locator("#project-input").press("Enter")
     expect(page.locator("#timer-project-name")).to_have_text("maths")
     page.locator("body").click(position={"x": 5, "y": 400})

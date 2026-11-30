@@ -88,7 +88,8 @@ export function createProjectPicker(input, { projects, canOpen = () => true, onC
     active = typed && items.length > 0 ? 0 : -1;
     menu.replaceChildren(
       h('div', { class: 'pm-header' }, typed ? 'Matching projects' : projects().month.length > 0 ? 'This month' : 'Projects'),
-      items.length === 0 ? h('div', { class: 'pm-empty' }, 'No project yet: type a name') : null,
+      // Spread, not null: replaceChildren would print "null" as text.
+      ...(items.length === 0 ? [h('div', { class: 'pm-empty' }, 'No project yet: type a name')] : []),
       ...items.map((entry, i) => h('button', {
         type: 'button',
         class: ['pm-item', entry.create && 'create'],
