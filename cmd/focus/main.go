@@ -221,24 +221,12 @@ func runStatus(args []string) {
 	}
 }
 
+// desktopAlert shows the end of a phase. The bar (QuickShell) plays the
+// alarm sound itself, from its own config.
 func desktopAlert(alertType string) {
 	title, body := timer.AlertMessage(alertType)
 	if _, err := exec.LookPath("notify-send"); err == nil {
 		_ = exec.Command("notify-send", "--category=system_alert", title, body).Run()
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return
-	}
-	sound := filepath.Join(home, ".config", "deepwork-alarm.mp3")
-	if _, err := os.Stat(sound); err != nil {
-		return
-	}
-	for _, player := range []string{"pw-play", "paplay"} {
-		if _, err := exec.LookPath(player); err == nil {
-			_ = exec.Command(player, sound).Run()
-			return
-		}
 	}
 }
 
