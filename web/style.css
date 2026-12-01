@@ -44,6 +44,8 @@
 }
 
 html {
+  /* The header stays put when a tab's page starts to scroll. */
+  scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: var(--rp-muted) transparent;
   -webkit-text-size-adjust: 100%;
@@ -1102,6 +1104,11 @@ td.col-total {
   filter: brightness(1.15);
 }
 
+.session-block.selected {
+  z-index: 2;
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent);
+}
+
 .hint {
   padding: 10px 16px;
   font-family: var(--font-body);
@@ -1247,6 +1254,12 @@ td.col-total {
   max-width: 40ch;
 }
 
+/* The project column takes what is left, so a long name never widens the table. */
+.data-table td:first-child {
+  width: 100%;
+  max-width: 0;
+}
+
 .two-col {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1287,12 +1300,23 @@ td.col-total {
 .footer-start { margin-right: auto; }
 .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .modal.session-dialog { width: min(520px, 100%); }
+/* The project panel and the kit's list of times hang below their field: not
+   clipped by the dialog (short enough not to scroll on a desktop). */
+@media (min-width: 769px) {
+  .modal.has-picker,
+  .modal.has-picker .modal-body { overflow: visible; }
+}
 .modal .project-picker .pm { top: calc(100% + 4px); }
 .dialog-note { color: var(--text-dim); font-size: var(--fs-sm); }
-.apps-list { display: flex; flex-direction: column; gap: 6px; }
-.app-row { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-.app-row .app-when { flex: 1; color: var(--text-dim); }
-.connect-ask { font-size: 15px; }
+.logins-list { display: flex; flex-direction: column; gap: 6px; }
+.login-row { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.login-row b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.login-row .login-when { flex: 1; color: var(--text-dim); white-space: nowrap; }
+/* A day and a time side by side (kit fields). */
+.datetime-row { display: flex; gap: 8px; }
+.datetime-row .date-field { flex: 1; min-width: 0; }
+/* The time is the last field of the row: its list opens leftwards, on screen. */
+.datetime-row .time-list { left: auto; right: 0; }
 
 /* ==================== RESPONSIVE ==================== */
 @media (max-width: 1000px) {
@@ -1322,6 +1346,9 @@ td.col-total {
 }
 
 @media (max-width: 768px) {
+  /* Focus's tab bar (toasts and the selection bar sit above it). */
+  :root { --tabbar-h: 65px; }
+
   .app-container {
     padding: calc(env(safe-area-inset-top) + 10px) 12px calc(env(safe-area-inset-bottom) + 96px);
   }
@@ -1482,9 +1509,28 @@ td.col-total {
     font-size: 15px;
   }
 
+  /* Add activity: the round + at the bottom right, above the tab bar. */
   #btn-add-activity {
-    height: 32px;
+    position: fixed;
+    right: 20px;
+    bottom: calc(var(--tabbar-h) + 16px + env(safe-area-inset-bottom));
+    z-index: 90;
+    width: 56px;
+    height: 56px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--on-accent);
+    box-shadow: var(--shadow);
   }
+
+  #btn-add-activity span { display: none; }
+  #btn-add-activity svg { width: 24px; height: 24px; stroke-width: 2.5; }
+  #btn-add-activity:active { transform: scale(0.94); }
+  #tab-month .page-stack { padding-bottom: 64px; }
+  body.selecting #btn-add-activity,
+  body.has-modal #btn-add-activity { display: none; }
 
   /* Month: compact day labels, labels inside blocks hidden. */
   .timeline {

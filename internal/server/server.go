@@ -28,20 +28,16 @@ const (
 // SessionCookie is the name of the browser's login cookie.
 const SessionCookie = "focus_session"
 
-// Token scopes: the command-line client may do everything the web app does;
-// a connected app only reads (appReadable).
-const (
-	scopeCLI  = "cli"
-	scopeRead = "read"
-)
+// scopeCLI is the scope of the command line's tokens (`focus login`): they
+// may do everything the web app does.
+const scopeCLI = "cli"
 
 type Server struct {
-	db      *db.DB
-	engine  *timer.Engine
-	auth    *auth.Auth
-	assets  fs.FS // the web files (alarm sounds)
-	mux     *http.ServeMux
-	connect connectCodes
+	db     *db.DB
+	engine *timer.Engine
+	auth   *auth.Auth
+	assets fs.FS // the web files (alarm sounds)
+	mux    *http.ServeMux
 }
 
 // NewServer serves the API of the timer and the database; a guards it.
@@ -67,8 +63,6 @@ func (s *Server) registerRoutes() {
 	public := map[string]http.HandlerFunc{
 		"GET /api/theme":             s.handleTheme,
 		"GET /api/audio/session.mp3": s.handleAudioSession,
-		"POST /api/connect/token":    s.handleConnectToken,
-		"DELETE /api/connect":        s.handleDisconnectSelf,
 	}
 	protected := map[string]http.HandlerFunc{
 		"GET /api/state":                  s.handleState,
@@ -92,9 +86,8 @@ func (s *Server) registerRoutes() {
 		"POST /api/settings":              s.handleSetSettings,
 		"GET /api/export":                 s.handleExport,
 		"POST /api/import":                s.handleImport,
-		"POST /api/connect":               s.handleConnect,
-		"GET /api/apps":                   s.handleListApps,
-		"DELETE /api/apps/{id}":           s.handleDeleteApp,
+		"GET /api/cli-logins":             s.handleListLogins,
+		"DELETE /api/cli-logins/{id}":     s.handleDeleteLogin,
 	}
 	for pattern, h := range public {
 		s.mux.HandleFunc(pattern, h)
@@ -107,14 +100,13 @@ func (s *Server) registerRoutes() {
 }
 
 // allowed: the browser's login, or a token in "Authorization: Bearer": the
-// command line's (everything), a connected app's (appReadable only), or a
-// login token saved by an older command line.
+// command line's, or a login token saved by an older command line.
 func (s *Server) allowed(r *http.Request) bool {
 	if s.auth.Authenticated(r) {
 		return true
 	}
 	if t := s.auth.RequestAppToken(r); t != nil {
-		return t.Scope == scopeCLI || (t.Scope == scopeRead && r.Method == http.MethodGet && appReadable[r.URL.Path])
+		return t.Scope == scopeCLI
 	}
 	bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	return ok && s.auth.ValidateSession(bearer)

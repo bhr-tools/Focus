@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -360,66 +361,43 @@ func TestVirtualMP3Reader(t *testing.T) {
 	}
 }
 
-// An app is connected by the user, reads the month view only, and is
-// disconnected by the user or by itself.
-func TestConnectApp(t *testing.T) {
+// Apps no longer connect; the command-line logins are listed and signed
+// out from the web app.
+func TestCLILogins(t *testing.T) {
 	h, _, a := setupTestServer(t)
 	user := locked(t, a)
-	back := "https://assistant.example.com/api/focus/callback"
 
-	if w := call(t, h, http.MethodPost, "/api/connect", map[string]string{"app": "Assistant", "redirect_uri": back}); w.Code != http.StatusUnauthorized {
-		t.Fatalf("connect without login: %d", w.Code)
+	if w := call(t, h, http.MethodPost, "/api/connect", map[string]string{"app": "Assistant", "redirect_uri": "https://x.example.com/"}, user...); w.Code != http.StatusNotFound && w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("connect still answers: %d", w.Code)
 	}
-	if w := call(t, h, http.MethodPost, "/api/connect", map[string]string{"app": "Assistant", "redirect_uri": "javascript:alert(1)"}, user...); w.Code != http.StatusBadRequest {
-		t.Fatalf("bad redirect: %d", w.Code)
+	// A read-only app token left over is refused.
+	read, err := a.CreateAppToken("Assistant", "read")
+	if err != nil {
+		t.Fatal(err)
 	}
-	w := call(t, h, http.MethodPost, "/api/connect", map[string]string{"app": "Assistant", "redirect_uri": back}, user...)
-	if w.Code != http.StatusOK {
-		t.Fatalf("connect: %d %s", w.Code, w.Body.String())
-	}
-	code := decode[map[string]string](t, w)["code"]
-
-	if w := call(t, h, http.MethodPost, "/api/connect/token", map[string]string{"code": code, "redirect_uri": "https://evil.example.com/"}); w.Code != http.StatusBadRequest {
-		t.Fatalf("code for another address: %d", w.Code)
-	}
-	if w := call(t, h, http.MethodPost, "/api/connect/token", map[string]string{"code": code, "redirect_uri": back}); w.Code != http.StatusBadRequest {
-		t.Fatalf("a code works once, even after a wrong try: %d", w.Code)
-	}
-	code = decode[map[string]string](t, call(t, h, http.MethodPost, "/api/connect", map[string]string{"app": "Assistant", "redirect_uri": back}, user...))["code"]
-	w = call(t, h, http.MethodPost, "/api/connect/token", map[string]string{"code": code, "redirect_uri": back})
-	if w.Code != http.StatusOK {
-		t.Fatalf("token: %d %s", w.Code, w.Body.String())
-	}
-	app := []string{"Authorization", "Bearer " + decode[map[string]string](t, w)["token"]}
-
-	if w := call(t, h, http.MethodGet, "/api/month?year=2026&month=11", nil, app...); w.Code != http.StatusOK {
-		t.Fatalf("app reads the month: %d", w.Code)
-	}
-	if w := call(t, h, http.MethodGet, "/api/state", nil, app...); w.Code != http.StatusUnauthorized {
-		t.Fatalf("app reads the state: %d", w.Code)
-	}
-	if w := call(t, h, http.MethodPost, "/api/sessions", map[string]any{}, app...); w.Code != http.StatusUnauthorized {
-		t.Fatalf("app writes: %d", w.Code)
+	if w := call(t, h, http.MethodGet, "/api/month?year=2026&month=11", nil, "Authorization", "Bearer "+read); w.Code != http.StatusUnauthorized {
+		t.Fatalf("read token still reads: %d", w.Code)
 	}
 
-	apps := decode[[]auth.AppToken](t, call(t, h, http.MethodGet, "/api/apps", nil, user...))
-	if len(apps) != 2 || apps[0].Name != "Assistant" || apps[0].Scope != scopeRead || apps[0].UsedAt == nil {
-		t.Fatalf("apps: %+v", apps)
+	browser := cookieOf(t, call(t, h, http.MethodPost, "/api/auth/login", map[string]string{"password": "pw12"}))
+	w := call(t, h, http.MethodPost, "/api/cli-token", map[string]string{"name": "Command line · laptop"}, browser...)
+	cli := []string{"Authorization", "Bearer " + decode[map[string]string](t, w)["token"]}
+	// locked's own login ("test") and the laptop's; not the read token.
+	logins := decode[[]auth.AppToken](t, call(t, h, http.MethodGet, "/api/cli-logins", nil, browser...))
+	if len(logins) != 2 || !slices.ContainsFunc(logins, func(l auth.AppToken) bool { return l.Name == "Command line · laptop" }) {
+		t.Fatalf("logins: %+v", logins)
 	}
-	if w := call(t, h, http.MethodDelete, fmt.Sprintf("/api/apps/%d", apps[0].ID), nil, user...); w.Code != http.StatusOK {
-		t.Fatalf("disconnect: %d", w.Code)
+	laptop := logins[slices.IndexFunc(logins, func(l auth.AppToken) bool { return l.Name == "Command line · laptop" })]
+	if w := call(t, h, http.MethodGet, "/api/cli-logins", nil); w.Code != http.StatusUnauthorized {
+		t.Fatalf("logins without login: %d", w.Code)
 	}
-	if w := call(t, h, http.MethodGet, "/api/month?year=2026&month=11", nil, app...); w.Code != http.StatusUnauthorized {
-		t.Fatalf("disconnected app still reads: %d", w.Code)
+	if w := call(t, h, http.MethodDelete, fmt.Sprintf("/api/cli-logins/%d", laptop.ID), nil, browser...); w.Code != http.StatusOK {
+		t.Fatalf("sign out: %d", w.Code)
 	}
-
-	// The app leaving by itself.
-	code = decode[map[string]string](t, call(t, h, http.MethodPost, "/api/connect", map[string]string{"app": "Assistant", "redirect_uri": back}, user...))["code"]
-	app = []string{"Authorization", "Bearer " + decode[map[string]string](t, call(t, h, http.MethodPost, "/api/connect/token", map[string]string{"code": code, "redirect_uri": back}))["token"]}
-	if w := call(t, h, http.MethodDelete, "/api/connect", nil, app...); w.Code != http.StatusOK {
-		t.Fatalf("leave: %d", w.Code)
+	if w := call(t, h, http.MethodGet, "/api/state", nil, cli...); w.Code != http.StatusUnauthorized {
+		t.Fatalf("signed-out command line still drives: %d", w.Code)
 	}
-	if apps := decode[[]auth.AppToken](t, call(t, h, http.MethodGet, "/api/apps", nil, user...)); len(apps) != 1 {
-		t.Fatalf("apps after leaving: %+v", apps)
+	if w := call(t, h, http.MethodGet, "/api/state", nil, user...); w.Code != http.StatusOK {
+		t.Fatalf("the other login was signed out too: %d", w.Code)
 	}
 }

@@ -28,20 +28,6 @@ var ErrInvalidSession = errors.New("invalid session")
 // statistics work done for any stored row.
 const MaxSessionDuration = 7 * 24 * time.Hour
 
-// RosePinePalette is the ordered list of colors assigned to new projects.
-var RosePinePalette = []string{
-	"#eb6f92", // Love
-	"#f6c177", // Gold
-	"#ebbcba", // Rose
-	"#31748f", // Pine
-	"#9ccfd8", // Foam
-	"#c4a7e7", // Iris
-	"#ea9a97", // Accent Love 2
-	"#56949f", // Accent Foam 2
-	"#b4637a", // Accent Rose 2
-	"#ea9d34", // Accent Gold 2
-}
-
 // Session modes.
 const (
 	ModePomodoro = "pomodoro"
@@ -143,6 +129,10 @@ var migrations = []string{
 		FROM app_tokens ORDER BY id;
 	DROP TABLE auth_tokens;
 	DROP TABLE app_tokens;`,
+
+	// 3. Apps no longer connect to Focus (the old Assistant did): their
+	// read-only tokens go; the command line's (scope cli) stay.
+	`DELETE FROM kit_app_tokens WHERE scope = 'read';`,
 }
 
 // DefaultPath returns ~/.local/share/focus/focus.db.

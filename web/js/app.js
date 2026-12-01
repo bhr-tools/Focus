@@ -4,6 +4,7 @@
 // reloads what is derived from them.
 
 import { toast } from '/kit/js/overlay.js';
+import { createUndo } from '/kit/js/undo.js';
 import { initKeys } from '/kit/js/keys.js';
 import { createLock } from '/kit/js/lock.js';
 import { api, onUnauthorized } from './api.js';
@@ -11,9 +12,9 @@ import './dom.js';
 import { initAudio, playAlarm, updateMediaSession } from './audio.js';
 import { closePickers, refreshPickers } from './picker.js';
 import { cancelSession, finishSession, initTimer, nextPhase, renderProjectSelect, renderTimer, renderToday, toggleTimer } from './timer.js';
-import { initMonth, loadMonth, stepMonth, thisMonth } from './month.js';
+import { clearSelection, hasSelection, initMonth, isSelecting, loadMonth, selectedSessions, startSelecting, stepMonth, thisMonth } from './month.js';
 import { initStats, loadStats, stepStats, thisPeriod } from './stats.js';
-import { editSession, initDialogs, renameProject, showConnect } from './dialogs.js';
+import { deleteSessions, editSession, initDialogs, moveSessions, renameProject } from './dialogs.js';
 
 const $ = (id) => document.getElementById(id);
 const TABS = ['tab-timer', 'tab-month', 'tab-stats'];
@@ -46,7 +47,13 @@ const app = {
     stats: { period: 'month', year: now.getFullYear(), month: now.getMonth() + 1 },
   },
   api,
+  undos: createUndo({ toast }),
   editSession: (s) => editSession(s),
+  moveSessions: (list) => moveSessions(list),
+  deleteSessions: (list) => deleteSessions(list),
+  startSelecting: () => startSelecting(),
+  clearSelection: () => clearSelection(),
+  isSelecting: () => isSelecting(),
   renameProject: (name, year, month) => renameProject(name, year, month),
   toastError: (message) => toast(message, { type: 'error' }),
 
@@ -133,6 +140,7 @@ async function loadProjects() {
 }
 
 function switchTab(id) {
+  if (id !== 'tab-month') clearSelection();
   app.state.activeTab = id;
   document.querySelectorAll('.nav-tab').forEach((t) => {
     const active = t.dataset.tab === id;
@@ -146,7 +154,8 @@ function switchTab(id) {
 }
 
 // Keys: Space, n and s drive the timer; h / l move by a period on the month
-// and statistics; 1 2 3 (or & é " on AZERTY) change screen.
+// and statistics, m and d act on the month's selected sessions; 1 2 3
+// change screen (the kit also reads & é " and shows them so).
 function keyTable() {
   const tab = app.state.activeTab;
   const table = [
@@ -156,7 +165,8 @@ function keyTable() {
     { keys: ['x'], label: 'Cancel the session', group: 'Timer', run: cancelSession },
     { digit: true, label: 'Timer / Month / Statistics', group: 'Screens', helpKeys: ['1', '2', '3'], run: (n) => TABS[n - 1] && switchTab(TABS[n - 1]) },
     { keys: ['a'], label: 'Add an activity', group: 'History', run: () => editSession(null) },
-    { keys: ['Escape'], label: 'Close, leave a field', group: 'General', helpKeys: ['Esc'], run: closePickers },
+    { keys: ['u'], label: 'Undo', group: 'History', run: () => app.undos.run() },
+    { keys: ['Escape'], label: 'Close, leave a field, clear the selection', group: 'General', helpKeys: ['Esc'], run: () => { closePickers(); clearSelection(); } },
   ];
   if (tab === 'tab-month') {
     table.push(
@@ -164,6 +174,9 @@ function keyTable() {
       { keys: ['h', 'ArrowLeft'], hidden: true, run: () => stepMonth(-1) },
       { keys: ['l', 'ArrowRight'], hidden: true, run: () => stepMonth(1) },
       { keys: ['t'], label: 'This month', group: 'Month', run: thisMonth },
+      { label: 'Select sessions', group: 'Month', helpKeys: ['Ctrl+click', 'Shift+click'] },
+      { keys: ['m'], label: 'Move the selection to a project', group: 'Month', run: () => hasSelection() && moveSessions(selectedSessions()) },
+      { keys: ['d', 'Delete'], label: 'Delete the selection', group: 'Month', run: () => hasSelection() && deleteSessions(selectedSessions()) },
     );
   }
   if (tab === 'tab-stats') {
@@ -189,7 +202,6 @@ const lock = createLock({
     unlocked = true;
     connectEvents();
     app.refreshData();
-    showConnect();
   },
 });
 

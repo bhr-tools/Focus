@@ -1,9 +1,11 @@
-// Focus's dialogs, on the kit's: editing an activity, renaming a project,
-// the ⋯ menu (export, import, connected apps) and connecting an app.
+// Focus's dialogs, on the kit's: editing an activity, moving or deleting
+// sessions, renaming a project, the ⋯ menu (select, export, import,
+// command-line logins).
 
 import { h } from './dom.js';
-import { confirmDialog, openMenu, openModal, toast } from '/kit/js/overlay.js';
-import { MONTH_NAMES, canonicalProjectName, toDatetimeLocal } from './format.js';
+import { openMenu, openModal, toast } from '/kit/js/overlay.js';
+import { dateField, timeField } from '/kit/js/datefield.js';
+import { MONTH_NAMES, canonicalProjectName } from './format.js';
 import { createProjectPicker } from './picker.js';
 import { hideTooltip } from './tooltip.js';
 
@@ -26,6 +28,58 @@ function projectField(value) {
   return { input, wrap, picker };
 }
 
+const pad = (n) => String(n).padStart(2, '0');
+const isoDay = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const clockOf = (d) => d.getHours() * 60 + d.getMinutes();
+/** The moment of a day (ISO) and minutes after its midnight (≥ 1440: the next days). */
+const at = (day, minutes) => {
+  const [y, m, d] = day.split('-').map(Number);
+  return new Date(y, m - 1, d, 0, minutes);
+};
+
+/** A session as the API takes it back (to restore it, or undo an edit). */
+const sessionBody = (s) => ({
+  project_name: s.project_name, start_time: s.start_time, end_time: s.end_time,
+});
+
+/**
+ * A start and an end, each a day and a time (kit fields). Moving the start
+ * keeps the duration; the end's times show the duration from the start
+ * when both are on the same day.
+ */
+function rangeFields(start, end) {
+  const startDay = dateField({ value: isoDay(start), optional: false, past: true, label: 'Start day', onChange: (d) => moveStart(at(d, clockOf(start))) });
+  const startTime = timeField({ value: clockOf(start), label: 'Start time', onChange: (m) => moveStart(at(isoDay(start), m)) });
+  const endDay = dateField({ value: isoDay(end), optional: false, past: true, label: 'End day', onChange: (d) => setEnd(at(d, clockOf(end))) });
+  const endTime = timeField({
+    value: clockOf(end), label: 'End time',
+    after: () => (isoDay(start) === isoDay(end) ? clockOf(start) : null),
+    onChange: (m) => setEnd(at(isoDay(end), m)),
+  });
+  function setEnd(next) {
+    end = next;
+    endDay.value = isoDay(end);
+    endTime.value = clockOf(end);
+  }
+  function moveStart(next) {
+    const shift = next - start;
+    start = next;
+    startDay.value = isoDay(start);
+    startTime.value = clockOf(start);
+    setEnd(new Date(end.getTime() + shift));
+  }
+  const row = (day, time) => h('div', { class: 'datetime-row' }, day.el, time.el);
+  return {
+    start: h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Start'), row(startDay, startTime)),
+    end: h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'End'), row(endDay, endTime)),
+    /** The range, with what is typed but not yet read. */
+    value() {
+      for (const f of [startDay, startTime, endDay, endTime]) void f.value;
+      return { start, end };
+    },
+  };
+}
+
 /** Edits a session (or a month segment of one); null adds one. */
 export function editSession(session) {
   hideTooltip();
@@ -41,43 +95,42 @@ export function editSession(session) {
     end = new Date(session.end_time);
   }
   const project = projectField(isNew ? (app.state.timer?.project || '') : session.project_name);
-  const startInput = h('input', { type: 'datetime-local', class: 'input', value: toDatetimeLocal(start), required: true });
-  const endInput = h('input', { type: 'datetime-local', class: 'input', value: toDatetimeLocal(end), required: true });
+  const range = rangeFields(start, end);
   const error = errorLine();
   const save = async () => {
-    const from = new Date(startInput.value);
-    const to = new Date(endInput.value);
-    if (isNaN(from) || isNaN(to)) return showError(error, 'Please enter valid dates.');
+    const { start: from, end: to } = range.value();
     if (to <= from) return showError(error, 'The end must be after the start.');
     if (!project.input.value.trim()) return showError(error, 'Choose a project.');
     const body = { project_name: canonicalProjectName(project.input.value), start_time: from.toISOString(), end_time: to.toISOString() };
     try {
-      if (isNew) await app.api('/api/sessions', { method: 'POST', body: { ...body, mode: 'pomodoro' } });
-      else await app.api(`/api/sessions/${session.id}`, { method: 'PUT', body });
+      if (isNew) {
+        const made = await app.api('/api/sessions', { method: 'POST', body: { ...body, mode: 'pomodoro' } });
+        app.undos.push({ label: 'Activity added', undo: () => removeQuietly(made.id) });
+      } else {
+        await app.api(`/api/sessions/${session.id}`, { method: 'PUT', body });
+        const old = sessionBody(session);
+        app.undos.push({ label: 'Activity saved', undo: () => putBack(session.id, old) });
+      }
       modal.close();
       app.refreshData();
     } catch (err) {
       showError(error, `Could not save: ${err.message}`);
     }
   };
-  const remove = async () => {
-    if (!await confirmDialog('Delete this activity?', 'It leaves your history for good.', { okText: 'Delete' })) return;
-    try {
-      await app.api(`/api/sessions/${session.id}`, { method: 'DELETE' });
-      modal.close();
-      app.refreshData();
-    } catch (err) {
-      showError(error, `Could not delete: ${err.message}`);
-    }
+  // Undone with u or from the toast: no confirmation.
+  const remove = () => {
+    modal.close();
+    deleteSessions([session]);
   };
   const form = h('form', { class: 'auth-form', onsubmit: (e) => { e.preventDefault(); save(); } },
     field('Project', project.wrap),
-    h('div', { class: 'form-row' }, field('Start', startInput), field('End', endInput)),
+    range.start,
+    range.end,
     error,
     h('button', { type: 'submit', hidden: true }));
   const modal = openModal({
     title: isNew ? 'Add activity' : 'Edit activity',
-    className: 'session-dialog',
+    className: 'session-dialog has-picker',
     body: form,
     footer: [
       isNew ? null : h('button', { type: 'button', class: 'button ghost danger-text footer-start', onclick: remove }, 'Delete'),
@@ -88,6 +141,100 @@ export function editSession(session) {
     onClose: () => project.picker.destroy(),
   });
   if (isNew) project.input.select();
+}
+
+async function removeQuietly(id) {
+  await app.api(`/api/sessions/${id}`, { method: 'DELETE' });
+  app.refreshData();
+}
+
+async function putBack(id, body) {
+  await app.api(`/api/sessions/${id}`, { method: 'PUT', body });
+  app.refreshData();
+}
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** Deletes sessions; undo records them again (same uuid, times and note). */
+export async function deleteSessions(list) {
+  if (!list.length) return;
+  const done = [];
+  const entry = app.undos.push({
+    label: list.length === 1 ? 'Activity deleted' : `${plural(list.length, 'session')} deleted`,
+    undo: async () => {
+      for (const s of done) {
+        await app.api('/api/sessions', {
+          method: 'POST',
+          body: { ...sessionBody(s), uuid: s.uuid, mode: s.mode, note: s.note, duration_seconds: s.duration_seconds },
+        });
+      }
+      app.refreshData();
+    },
+  });
+  for (const s of list) {
+    try {
+      await app.api(`/api/sessions/${s.id}`, { method: 'DELETE' });
+      done.push(s);
+    } catch (err) {
+      app.toastError(`Could not delete: ${err.message}`);
+      break;
+    }
+  }
+  if (!done.length) entry.cancel();
+  app.clearSelection();
+  app.refreshData();
+}
+
+/** Moves sessions to a project (existing or new); undo gives each its own back. */
+export function moveSessions(list) {
+  if (!list.length) return;
+  hideTooltip();
+  const names = new Set(list.map((s) => s.project_name));
+  const project = projectField(names.size === 1 ? [...names][0] : '');
+  const error = errorLine();
+  const save = async () => {
+    const name = canonicalProjectName(project.input.value);
+    if (!name) return showError(error, 'Choose a project.');
+    modal.close();
+    const moved = list.filter((s) => s.project_name !== name);
+    const done = [];
+    const entry = app.undos.push({
+      label: `${plural(moved.length, 'session')} moved to ${name}`,
+      undo: async () => {
+        for (const s of done) await app.api(`/api/sessions/${s.id}`, { method: 'PUT', body: sessionBody(s) });
+        app.refreshData();
+      },
+    }, { quiet: !moved.length });
+    for (const s of moved) {
+      try {
+        await app.api(`/api/sessions/${s.id}`, { method: 'PUT', body: { ...sessionBody(s), project_name: name } });
+        done.push(s);
+      } catch (err) {
+        app.toastError(`Could not move: ${err.message}`);
+        break;
+      }
+    }
+    if (!done.length) entry.cancel();
+    app.clearSelection();
+    app.refreshData();
+  };
+  const modal = openModal({
+    title: `Move ${plural(list.length, 'session')} to`,
+    className: 'has-picker',
+    body: h('form', { class: 'auth-form', onsubmit: (e) => { e.preventDefault(); save(); } },
+      field('Project', project.wrap),
+      h('p', { class: 'dialog-note' }, 'Choose a project, or type a new name to create it.'),
+      error,
+      h('button', { type: 'submit', hidden: true })),
+    footer: [
+      h('button', { type: 'button', class: 'button', onclick: () => modal.close() }, 'Cancel'),
+      h('button', { type: 'button', class: 'button primary', onclick: save }, 'Move'),
+    ],
+    onClose: () => project.picker.destroy(),
+  });
+  project.input.select();
+  // The month's projects, to pick one (after the click that opened the dialog).
+  setTimeout(() => project.picker.open(project.input.value), 0);
 }
 
 /** Renames a project everywhere, or only within one month (month view). */
@@ -109,6 +256,7 @@ export function renameProject(name, year, month) {
     }
   };
   const modal = openModal({
+    className: 'has-picker',
     title: monthOnly ? `Rename “${name}” in ${MONTH_NAMES[month - 1]} ${year}` : `Rename “${name}” everywhere`,
     body: h('form', { class: 'auth-form', onsubmit: (e) => { e.preventDefault(); save(); } },
       field('New name', project.wrap),
@@ -158,105 +306,52 @@ async function importFile(file) {
   }
 }
 
-/** The apps and command lines reading or driving the timer, each revocable. */
-async function connectedApps() {
-  const list = h('div', { class: 'apps-list' });
-  const day = (date) => new Date(date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+/** The command lines signed in with `focus login`, each signed out here. */
+async function cliLogins() {
+  const list = h('div', { class: 'logins-list' });
+  const day = (date) => new Date(date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
   const load = async () => {
-    let apps = [];
-    try { apps = await app.api('/api/apps'); } catch { /* shown empty */ }
-    list.replaceChildren(...(apps.length ? apps.map((a) => h('div', { class: 'app-row' },
-      h('b', null, a.name),
-      h('span', { class: 'app-when' }, a.used_at ? `used ${day(a.used_at)}` : `connected ${day(a.created_at)}`),
+    let logins = [];
+    try { logins = await app.api('/api/cli-logins'); } catch { /* shown empty */ }
+    list.replaceChildren(...(logins.length ? logins.map((l) => h('div', { class: 'login-row' },
+      h('b', null, l.name),
+      h('span', { class: 'login-when' }, l.used_at ? `used ${day(l.used_at)}` : `signed in ${day(l.created_at)}`),
       h('button', {
         type: 'button', class: 'button ghost danger-text',
         onclick: async () => {
           try {
-            await app.api(`/api/apps/${a.id}`, { method: 'DELETE' });
-            toast(`${a.name} disconnected`);
+            await app.api(`/api/cli-logins/${l.id}`, { method: 'DELETE' });
+            toast(`${l.name} signed out`);
           } catch (err) {
             app.toastError(err.message);
           }
           load();
         },
-      }, 'Disconnect'))) : [h('p', { class: 'dialog-note' }, 'No app is connected.')]));
+      }, 'Sign out'))) : [h('p', { class: 'dialog-note' }, 'No command line is signed in.')]));
   };
   await load();
   openModal({
-    title: 'Connected apps',
+    title: 'Command-line logins',
     body: [
       list,
-      h('p', { class: 'dialog-note' }, 'Apps read your hours, the command line (focus login) drives the timer. They stay connected after a password change, until you disconnect them.'),
+      h('p', { class: 'dialog-note' }, 'Each focus login stays signed in after a password change, until you sign it out here.'),
     ],
   });
 }
 
 export function openMoreMenu(anchor) {
+  const month = app.state.activeTab === 'tab-month';
   openMenu(anchor, [
+    month && (app.isSelecting()
+      ? { label: 'Stop selecting', icon: 'close', hint: 'Esc', run: () => app.clearSelection() }
+      : { label: 'Select sessions', icon: 'check', run: () => app.startSelecting() }),
+    month && 'separator',
     { label: 'Export JSON', icon: 'download', run: () => exportData('json') },
     { label: 'Export CSV', icon: 'file', run: () => exportData('csv') },
     { label: 'Import a file…', icon: 'upload', run: () => $('import-input').click() },
     'separator',
-    { label: 'Connected apps', icon: 'link', run: connectedApps },
+    { label: 'Command-line logins', icon: 'terminal', run: cliLogins },
   ], { title: 'Focus' });
-}
-
-// ---------------------------------------------------------------------------
-// Connecting an app
-// ---------------------------------------------------------------------------
-
-// Another app (Project…) asks to read the hours: it sends the user to
-// /?connect=<name>&redirect_uri=<url>&state=<s>. Once signed in, the user
-// allows or refuses; either way the browser goes back to the app.
-export function showConnect() {
-  const q = new URLSearchParams(location.search);
-  const name = q.get('connect');
-  if (!name) return;
-  const req = { app: name, redirect: q.get('redirect_uri') || '', state: q.get('state') || '' };
-  let host = '';
-  try {
-    const u = new URL(req.redirect);
-    if (u.protocol === 'https:' || u.protocol === 'http:') host = u.host;
-  } catch { /* invalid: refused below */ }
-  const back = (params) => {
-    const url = new URL(req.redirect);
-    for (const [k, v] of Object.entries({ ...params, state: req.state })) url.searchParams.set(k, v);
-    location.replace(url.toString());
-  };
-  const done = () => {
-    modal.close();
-    history.replaceState(null, '', location.pathname);
-  };
-  const error = errorLine();
-  showError(error, host ? '' : 'This request has no valid address to come back to.');
-  const allow = h('button', {
-    type: 'button', class: 'button primary', disabled: !host,
-    onclick: async () => {
-      allow.disabled = true;
-      try {
-        const { code } = await app.api('/api/connect', { method: 'POST', body: { app: req.app, redirect_uri: req.redirect } });
-        back({ code });
-      } catch (err) {
-        showError(error, err.message);
-        allow.disabled = false;
-      }
-    },
-  }, 'Allow');
-  const modal = openModal({
-    title: 'Connect an app',
-    dismissible: false,
-    body: [
-      h('p', { class: 'connect-ask' }, h('b', null, req.app), ' wants to read the hours you time.'),
-      h('p', { class: 'dialog-message' }, 'It will see how long you worked each day and on which project. It cannot change anything. Asked by ',
-        h('b', null, host || 'an unknown address'), '.'),
-      h('p', { class: 'dialog-note' }, 'Disconnect it whenever you like, in ⋯ → Connected apps.'),
-      error,
-    ],
-    footer: [
-      h('button', { type: 'button', class: 'button', onclick: () => (host ? back({ error: 'access_denied' }) : done()) }, 'Cancel'),
-      allow,
-    ],
-  });
 }
 
 export function initDialogs(theApp) {

@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bhr-tools/kit/palette"
+
 	"github.com/bhr-tools/focus/internal/db"
 )
 
@@ -91,7 +93,7 @@ func NewEngine(database *db.DB) *Engine {
 		log.Printf("timer: read last project: %v", err)
 		project = db.DefaultProjectName
 	}
-	color := db.RosePinePalette[0]
+	color := palette.Nth(0)
 	if p, err := database.GetOrCreateProject(project); err == nil {
 		project, color = p.Name, p.Color
 	}

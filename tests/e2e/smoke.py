@@ -1,11 +1,14 @@
 """Focus end to end: first password, the timer by mouse and keys, an
 activity added, edited and renamed, the month and statistics, the command
-line signed in with the password, connected apps and the lock."""
-import os, re, subprocess, sys
+line signed in with the password and signed out from the web app, sessions
+selected in the month (moved, deleted, undone) and the lock."""
+import datetime, os, re, subprocess, sys
 from playwright.sync_api import sync_playwright, expect
 
 BASE, OUT, CLI = os.environ["BASE"], os.environ["OUT"], os.environ["CLI"]
 PASSWORD = "correct horse"
+# Days of the month shown first (the current one).
+D10, D12 = (datetime.date.today().replace(day=d) for d in (10, 12))
 errors = []
 
 
@@ -72,23 +75,75 @@ def desktop(browser):
     page.keyboard.press("a")
     dialog = page.locator(".modal", has_text="Add activity")
     expect(dialog).to_be_visible()
-    dialog.locator("input[type=text]").fill("lab report")
-    dialog.locator("input[type=datetime-local]").first.fill("2026-11-10T09:00")
-    dialog.locator("input[type=datetime-local]").last.fill("2026-11-10T08:00")
+    assert dialog.locator("input[type=datetime-local], input[type=date], input[type=time]").count() == 0
+    dialog.locator(".project-picker input").fill("lab report")
+    days, times = dialog.locator(".date-input"), dialog.locator(".time-input")
+    days.first.fill(D10.strftime("%d/%m/%Y")); days.first.press("Enter")
+    times.first.fill("9:00"); times.first.press("Tab")
+    # Moving the start keeps the duration (1 h): the end follows.
+    expect(days.last).to_have_value(re.compile(D10.strftime("10 %b")))
+    expect(times.last).to_have_value("10:00")
+    times.last.click()
+    expect(dialog.locator(".time-meta").get_by_text("1h30", exact=True)).to_be_visible()
+    times.last.fill("8:00"); times.last.press("Tab")
     dialog.get_by_role("button", name="Add").click()
     expect(dialog.locator(".form-error")).to_contain_text("after the start")
-    dialog.locator("input[type=datetime-local]").last.fill("2026-11-10T11:30")
+    times.last.fill("11:30"); times.last.press("Tab")
     dialog.get_by_role("button", name="Add").click()
     expect(page.locator(".modal")).to_have_count(0)
     page.locator("#month-label").click()
     shot(page, "03-month")
+    # A second session, then both selected and moved to a new project.
+    page.keyboard.press("a")
+    dialog = page.locator(".modal", has_text="Add activity")
+    dialog.locator(".project-picker input").fill("essay")
+    days.first.fill(D12.strftime("%d/%m/%Y")); days.first.press("Enter")
+    times.first.fill("14:00"); times.first.press("Tab")
+    dialog.get_by_role("button", name="Add").click()
+    expect(page.locator(".modal")).to_have_count(0)
+    blocks = page.locator(".session-block")
+    expect(blocks).to_have_count(2)
+    blocks.first.click(modifiers=["Control"])
+    blocks.last.click(modifiers=["Shift"])
+    bar = page.locator(".selection-bar")
+    expect(bar).to_contain_text("2 selected")
+    page.keyboard.press("m")
+    move = page.locator(".modal", has_text="Move 2 sessions")
+    move.locator("input").fill("thesis")
+    move.locator("input").press("Enter")  # picks "Create thesis" in the panel
+    move.get_by_role("button", name="Move").click()
+    expect(page.locator(".session-block", has_text="thesis")).to_have_count(2)
+    expect(bar).to_be_hidden()
+    page.keyboard.press("u")
+    expect(page.locator(".session-block", has_text="lab report")).to_have_count(1)
+    expect(page.locator(".session-block", has_text="essay")).to_have_count(1)
+    # Deleted together, back with u.
+    blocks.first.click(modifiers=["Control"])
+    blocks.last.click(modifiers=["Control"])
+    page.keyboard.press("d")
+    expect(blocks).to_have_count(0)
+    page.keyboard.press("u")
+    expect(blocks).to_have_count(2)
+    page.locator(".session-block", has_text="essay").click()
+    page.locator(".modal").get_by_role("button", name="Delete").click()
+    expect(blocks).to_have_count(1)
+    # Leaving the day field unchanged keeps the day (no jump of a year).
+    blocks.first.click()
+    day = page.locator(".modal .date-input").first
+    shown = day.input_value()
+    day.focus(); day.press("Tab")
+    expect(day).to_have_value(shown)
+    page.locator(".modal").get_by_role("button", name="Save").click()
+    expect(page.locator(".modal")).to_have_count(0)
+    expect(blocks).to_have_count(1)
 
     # Statistics: the project, renamed everywhere from its row.
     key(page, '"')
     expect(page.locator("#tab-stats")).to_have_class(re.compile("active"))
     page.locator("#stats-label").click()
+    current = page.locator("#stats-label").inner_text()
     page.keyboard.press("h")
-    expect(page.locator("#stats-label")).not_to_have_text(re.compile("November"))
+    expect(page.locator("#stats-label")).not_to_have_text(current)
     page.keyboard.press("t")
     cell = page.locator(".project-cell", has_text="lab report")
     expect(cell).to_be_visible()
@@ -114,14 +169,14 @@ def desktop(browser):
     page.keyboard.press("s")
     expect(page.locator("#label-toggle")).to_have_text("Start")
 
-    # Connected apps: the command line, which can be disconnected.
+    # The command line, signed out from the web app.
     page.locator("#btn-more-menu").click()
-    page.get_by_text("Connected apps").click()
-    row = page.locator(".app-row", has_text="Command line")
+    page.get_by_text("Command-line logins").click()
+    row = page.locator(".login-row", has_text="Command line")
     expect(row).to_be_visible()
-    shot(page, "05-apps")
-    row.get_by_role("button", name="Disconnect").click()
-    expect(page.locator(".app-row")).to_have_count(0)
+    shot(page, "05-logins")
+    row.get_by_role("button", name="Sign out").click()
+    expect(page.locator(".login-row")).to_have_count(0)
     code, out = cli("status")
     assert "offline" in out.lower(), out
     page.keyboard.press("Escape")
@@ -147,6 +202,16 @@ def phone(browser):
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "timer wider than the phone"
     shot(page, "06-phone-timer")
     page.locator(".nav-tab[data-tab=tab-month]").tap()
+    # Select mode from ⋯: a tap selects.
+    page.locator("#btn-more-menu").tap()
+    page.get_by_text("Select sessions").tap()
+    expect(page.locator(".selection-bar")).to_contain_text("Tap sessions to select")
+    page.locator(".session-block").first.tap()
+    expect(page.locator(".selection-bar")).to_contain_text("1 selected")
+    page.locator(".selection-close").tap()
+    expect(page.locator(".selection-bar")).to_be_hidden()
+    fab = page.locator("#btn-add-activity").bounding_box()
+    assert fab["x"] > 300 and fab["y"] > 650, f"+ not at the bottom right: {fab}"
     page.locator("#btn-add-activity").tap()
     footer = page.locator(".modal-footer")
     expect(footer).to_be_visible()

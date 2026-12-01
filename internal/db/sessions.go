@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/bhr-tools/kit/palette"
 )
 
 // DefaultProjectName is used whenever a project name is blank.
@@ -59,7 +61,7 @@ func getOrCreateProject(q execQuerier, name string) (*Project, error) {
 
 	// A freshly inserted project gets its color from its index.
 	if p.Color == "" {
-		p.Color = RosePinePalette[p.ColorIndex%len(RosePinePalette)]
+		p.Color = palette.Nth(p.ColorIndex)
 		if _, err := q.Exec(`UPDATE projects SET color = ? WHERE id = ?`, p.Color, p.ID); err != nil {
 			return nil, fmt.Errorf("set project color: %w", err)
 		}
@@ -246,7 +248,7 @@ func scanSession(scan func(dest ...any) error) (Session, error) {
 	s.EndTime = parseTime(end)
 	s.UpdatedAt = parseTime(updated)
 	if s.ProjectColor == "" {
-		s.ProjectColor = RosePinePalette[0]
+		s.ProjectColor = palette.Nth(0)
 	}
 	return s, nil
 }

@@ -464,7 +464,8 @@ func TestSettingsArePrivate(t *testing.T) {
 }
 
 // A database of the last release before the kit: its password (current and
-// first hash formats), logins and connected apps work through kit/auth.
+// first hash formats) and logins work through kit/auth; the tokens of
+// connected apps are dropped (migration 3).
 func TestAuthMovesToKit(t *testing.T) {
 	for _, tc := range []struct{ name, hash string }{
 		{"pbkdf2", ""},
@@ -524,8 +525,8 @@ func TestAuthMovesToKit(t *testing.T) {
 			}
 			r := httptest.NewRequest("GET", "/api/month", nil)
 			r.Header.Set("Authorization", "Bearer project")
-			if tok := a.RequestAppToken(r); tok == nil || tok.Name != "Project" || tok.Scope != "read" {
-				t.Fatalf("connected app lost: %+v", tok)
+			if tok := a.RequestAppToken(r); tok != nil {
+				t.Fatalf("connected app kept: %+v", tok)
 			}
 			if settings, _ := database.GetSettings(); settings[SettingWorkDuration] != "45" {
 				t.Fatalf("settings lost: %v", settings)

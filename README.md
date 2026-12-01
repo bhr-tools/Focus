@@ -72,8 +72,9 @@ password, sessions and app tokens are the kit's.
 ## Keyboard
 
 `Space` start / pause / resume · `n` next phase · `s` finish a stopwatch · `x` cancel ·
-`a` add an activity · `1` `2` `3` (or `&` `é` `"`) Timer / Month / Statistics ·
-`h` `l` previous / next month or period · `t` this one · `?` every key.
+`a` add an activity · `u` undo · `&` `é` `"` (the digit keys) Timer / Month / Statistics ·
+`h` `l` previous / next month or period · `t` this one · in the month, Ctrl / Shift+click
+selects sessions, `m` moves them to a project, `d` deletes them · `?` every key.
 
 ## Tests
 
