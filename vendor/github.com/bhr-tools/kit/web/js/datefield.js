@@ -217,8 +217,11 @@ export function parseTime(text) {
  * through them, Enter or a click picks one, typing works too. With `after`, a
  * function returning a start in minutes, the list starts there and shows
  * durations ("10:00 · 1h45"): picks past midnight are returned as ≥ 1440.
+ * onInput(text) follows the text while it is typed or walked with ↑ / ↓.
+ * The list is placed against the viewport (below, or above when there is
+ * more room), so a dialog or a popover never cuts it.
  */
-export function timeField({ value = null, onChange, optional = false, after = null, placeholder = 'No time', label = 'Time', disabled = false } = {}) {
+export function timeField({ value = null, onChange, onInput, optional = false, after = null, placeholder = 'No time', label = 'Time', disabled = false } = {}) {
   let minutes = value ?? (optional ? null : 9 * 60);
   const input = h('input', {
     class: 'input time-input', value: clockText(minutes), placeholder: optional ? placeholder : '', disabled,
@@ -259,6 +262,9 @@ export function timeField({ value = null, onChange, optional = false, after = nu
     }));
     list.replaceChildren(...items.map((i) => i.el));
     list.hidden = false;
+    place();
+    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', close);
     // Start on the current value, or the nearest quarter after it (9:00 when empty).
     const now = minutes ?? 9 * 60;
     let i = items.findIndex((o) => o.minutes >= now);
@@ -266,7 +272,33 @@ export function timeField({ value = null, onChange, optional = false, after = nu
     highlight(i < 0 ? 0 : i, false);
     list.scrollTop = Math.max(0, items[active].el.offsetTop - 2 * items[active].el.offsetHeight);
   };
-  const close = () => { list.hidden = true; active = -1; };
+  const place = () => {
+    const r = input.getBoundingClientRect();
+    const vw = document.documentElement.clientWidth;
+    const vh = window.visualViewport?.height ?? window.innerHeight;
+    list.style.minWidth = `${r.width}px`;
+    list.style.maxHeight = '';
+    const below = vh - r.bottom - 12;
+    const above = r.top - 12;
+    const up = list.offsetHeight > below && above > below;
+    list.style.maxHeight = `${Math.min(220, Math.max(up ? above : below, 96))}px`;
+    list.style.top = `${up ? r.top - 4 - list.offsetHeight : r.bottom + 4}px`;
+    list.style.left = `${Math.max(8, Math.min(r.left, vw - list.offsetWidth - 8))}px`;
+  };
+  // The list stays against the field: it follows it when something scrolls
+  // (focusing the field may scroll its dialog), and closes once it is gone.
+  const onScroll = (e) => {
+    if (e.target === list) return;
+    const r = input.getBoundingClientRect();
+    if (r.bottom < 0 || r.top > (window.visualViewport?.height ?? window.innerHeight)) close();
+    else place();
+  };
+  const close = () => {
+    list.hidden = true;
+    active = -1;
+    window.removeEventListener('scroll', onScroll, true);
+    window.removeEventListener('resize', close);
+  };
   const pick = (i) => { const m = items[i].minutes; close(); set(m); };
   const commit = () => {
     if (!input.value.trim()) return optional ? set(null) : set(minutes);
@@ -279,7 +311,7 @@ export function timeField({ value = null, onChange, optional = false, after = nu
   input.addEventListener('focus', () => { input.select(); open(); });
   input.addEventListener('click', open);
   input.addEventListener('blur', () => { close(); commit(); });
-  input.addEventListener('input', close);
+  input.addEventListener('input', () => { close(); onInput?.(input.value); });
   input.addEventListener('keydown', (ev) => {
     if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
       ev.preventDefault();
@@ -287,6 +319,7 @@ export function timeField({ value = null, onChange, optional = false, after = nu
       else highlight(active + (ev.key === 'ArrowDown' ? 1 : -1));
       input.value = items[active].label;
       input.select();
+      onInput?.(input.value);
     } else if (ev.key === 'Enter') {
       ev.preventDefault();
       if (!list.hidden && items[active]?.label === input.value) pick(active);

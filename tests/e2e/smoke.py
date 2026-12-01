@@ -210,9 +210,10 @@ def phone(browser):
     expect(page.locator(".selection-bar")).to_contain_text("1 selected")
     page.locator(".selection-close").tap()
     expect(page.locator(".selection-bar")).to_be_hidden()
-    fab = page.locator("#btn-add-activity").bounding_box()
+    expect(page.locator("#btn-add-activity")).to_be_hidden()
+    fab = page.locator("#fab-add-activity").bounding_box()
     assert fab["x"] > 300 and fab["y"] > 650, f"+ not at the bottom right: {fab}"
-    page.locator("#btn-add-activity").tap()
+    page.locator("#fab-add-activity").tap()
     footer = page.locator(".modal-footer")
     expect(footer).to_be_visible()
     box = footer.bounding_box()

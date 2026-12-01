@@ -1300,8 +1300,8 @@ td.col-total {
 .footer-start { margin-right: auto; }
 .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .modal.session-dialog { width: min(520px, 100%); }
-/* The project panel and the kit's list of times hang below their field: not
-   clipped by the dialog (short enough not to scroll on a desktop). */
+/* The project panel hangs below its field: not clipped by the dialog (short
+   enough not to scroll on a desktop). */
 @media (min-width: 769px) {
   .modal.has-picker,
   .modal.has-picker .modal-body { overflow: visible; }
@@ -1315,8 +1315,6 @@ td.col-total {
 /* A day and a time side by side (kit fields). */
 .datetime-row { display: flex; gap: 8px; }
 .datetime-row .date-field { flex: 1; min-width: 0; }
-/* The time is the last field of the row: its list opens leftwards, on screen. */
-.datetime-row .time-list { left: auto; right: 0; }
 
 /* ==================== RESPONSIVE ==================== */
 @media (max-width: 1000px) {
@@ -1509,28 +1507,9 @@ td.col-total {
     font-size: 15px;
   }
 
-  /* Add activity: the round + at the bottom right, above the tab bar. */
-  #btn-add-activity {
-    position: fixed;
-    right: 20px;
-    bottom: calc(var(--tabbar-h) + 16px + env(safe-area-inset-bottom));
-    z-index: 90;
-    width: 56px;
-    height: 56px;
-    padding: 0;
-    border: none;
-    border-radius: 50%;
-    background: var(--accent);
-    color: var(--on-accent);
-    box-shadow: var(--shadow);
-  }
-
-  #btn-add-activity span { display: none; }
-  #btn-add-activity svg { width: 24px; height: 24px; stroke-width: 2.5; }
-  #btn-add-activity:active { transform: scale(0.94); }
+  /* Add activity: the kit's round + instead of the toolbar button. */
+  #btn-add-activity { display: none; }
   #tab-month .page-stack { padding-bottom: 64px; }
-  body.selecting #btn-add-activity,
-  body.has-modal #btn-add-activity { display: none; }
 
   /* Month: compact day labels, labels inside blocks hidden. */
   .timeline {

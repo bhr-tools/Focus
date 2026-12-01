@@ -153,7 +153,7 @@ export function initMonth(theApp) {
     btn.addEventListener('click', () => stepMonth(Number(btn.dataset.step)));
   });
   $('month-label').addEventListener('click', thisMonth);
-  $('btn-add-activity').addEventListener('click', () => app.editSession(null));
+  for (const id of ['btn-add-activity', 'fab-add-activity']) $(id).addEventListener('click', () => app.editSession(null));
   $('hour-scale').replaceChildren(...Array.from({ length: 24 }, (_, hour) => {
     const label = h('span', { class: ['hour-label', hour % 3 === 0 && 'major'] }, String(hour));
     label.style.left = `${((hour + 0.5) / 24) * 100}%`;
